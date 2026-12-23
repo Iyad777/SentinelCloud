@@ -8,6 +8,7 @@ In LIVE mode: executes real K8s/Cilium actions.
 NO artificial sleep() calls — timing comes from actual operations.
 """
 
+import asyncio
 import time
 import logging
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ from backend.core.event_schema import (
     DiagnosisResult, MitigationAction, Incident, IncidentPhase,
     IncidentTimelineEntry, Severity, ServiceCriticality
 )
+from backend.pipeline.backup_manager import backup_manager
 
 logger = logging.getLogger("sentinel.pipeline.orchestrator")
 
@@ -405,6 +407,131 @@ class MAPEKOrchestrator:
 
         return True
 
+    def _restore_from_backup_after_pod_delete(
+        self,
+        core_v1,
+        pod_name: str,
+        namespace: str,
+        incident: Incident,
+        action: MitigationAction,
+    ) -> bool:
+        """Wait for replacement pod, then restore from clean backup."""
+        try:
+            from kubernetes.client.rest import ApiException
+
+            new_pod_name = None
+            for _ in range(30):
+                try:
+                    pods = core_v1.list_namespaced_pod(
+                        namespace=namespace,
+                        label_selector=f"app={pod_name}",
+                    )
+                    for p in pods.items:
+                        if p.status.phase == "Running" and p.metadata.name != pod_name:
+                            ready = any(
+                                c.status and c.status.ready
+                                for c in (p.status.container_statuses or [])
+                            )
+                            if ready:
+                                new_pod_name = p.metadata.name
+                                break
+                    if new_pod_name:
+                        break
+                except ApiException as e:
+                    logger.warning("K8s API error while waiting for new pod: %s", e)
+                time.sleep(1)
+
+            if not new_pod_name:
+                logger.error("No replacement pod found for %s after 30s", pod_name)
+                incident.timeline.append(IncidentTimelineEntry(
+                    phase="execute",
+                    title="Data restore skipped: no replacement pod",
+                    detail=f"No running pod found for {pod_name} after pod deletion",
+                    source_service="backup_manager",
+                    target_service=pod_name,
+                ))
+                return False
+
+            before_ts = incident.detection_time or datetime.now(timezone.utc)
+            clean_backup = backup_manager.get_latest_clean_backup(pod_name, before_ts)
+
+            if not clean_backup:
+                logger.warning(
+                    "No clean backup available for %s before %s — restore skipped",
+                    pod_name, before_ts.isoformat(),
+                )
+                incident.timeline.append(IncidentTimelineEntry(
+                    phase="execute",
+                    title="Data restore skipped: no clean backup",
+                    detail=f"No backup found for {pod_name} before incident detection",
+                    source_service="backup_manager",
+                    target_service=pod_name,
+                ))
+                return False
+
+            service_url_map = {
+                "vitals": settings.vitals_url,
+                "drug-dispenser": settings.drug_dispenser_url,
+                "ehr": settings.ehr_url,
+                "billing": settings.billing_url,
+            }
+            base_url = service_url_map.get(pod_name)
+            if not base_url:
+                logger.error("No service URL configured for %s", pod_name)
+                return False
+
+            try:
+                resp = httpx.post(f"{base_url}/restore", timeout=15.0)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    action.service_restored = True
+                    incident.timeline.append(IncidentTimelineEntry(
+                        phase="execute",
+                        title=f"Data restored from backup {clean_backup.backup_id}",
+                        detail=f"Restored {pod_name} from backup taken at {clean_backup.timestamp.isoformat()}",
+                        source_service="backup_manager",
+                        target_service=pod_name,
+                    ))
+                    logger.info(
+                        "Data restored for %s from backup %s",
+                        pod_name, clean_backup.backup_id,
+                    )
+                    return True
+                else:
+                    logger.error(
+                        "Restore failed for %s: HTTP %s",
+                        pod_name, resp.status_code,
+                    )
+                    incident.timeline.append(IncidentTimelineEntry(
+                        phase="execute",
+                        title="Data restore failed",
+                        detail=f"Restore for {pod_name} from backup {clean_backup.backup_id} failed: HTTP {resp.status_code}",
+                        source_service="backup_manager",
+                        target_service=pod_name,
+                    ))
+                    return False
+            except Exception as e:
+                logger.error("Restore request failed for %s: %s", pod_name, e)
+                incident.timeline.append(IncidentTimelineEntry(
+                    phase="execute",
+                    title="Data restore exception",
+                    detail=f"Exception during restore for {pod_name}: {str(e)}",
+                    source_service="backup_manager",
+                    target_service=pod_name,
+                ))
+                return False
+
+        except Exception as e:
+            logger.error("Restore-from-backup failed for %s: %s", pod_name, e)
+            incident.timeline.append(IncidentTimelineEntry(
+                phase="execute",
+                title="Data restore exception",
+                detail=f"Exception during restore for {pod_name}: {str(e)}",
+                source_service="backup_manager",
+                target_service=pod_name,
+            ))
+            return False
+
     def _execute_k8s_mode(self, action_type: str, pod_name: str, namespace: str,
                           is_critical: bool, action: MitigationAction,
                           incident: Incident) -> bool:
@@ -487,6 +614,14 @@ class MAPEKOrchestrator:
                         source_service="kubernetes_api",
                         target_service=pod_name,
                     ))
+                    # ── DATA RESILIENCE: Wait for new pod, then restore from clean backup ──
+                    restore_success = self._restore_from_backup_after_pod_delete(
+                        core_v1, pod_name, namespace, incident, action
+                    )
+                    if restore_success:
+                        action.details += f"Data restored from clean backup for {pod_name}. "
+                    else:
+                        action.details += f"WARNING: Data restore failed for {pod_name} — service may be missing data. "
                 except Exception as e:
                     logger.error("Failed to delete pod: %s", e)
                     action.error = str(e)

@@ -39,6 +39,11 @@ spec:
           env:
             - name: PORT
               value: "{{ $svc.port }}"
+            - name: DATA_FILE
+              value: "/data/{{ $name }}.json"
+          volumeMounts:
+            - name: {{ $name }}-data
+              mountPath: /data
           livenessProbe:
             httpGet:
               path: /health
@@ -58,6 +63,22 @@ spec:
             limits:
               cpu: 200m
               memory: 128Mi
+      volumes:
+        - name: {{ $name }}-data
+          persistentVolumeClaim:
+            claimName: {{ $name }}-data-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-data-pvc
+  namespace: {{ $ns }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
 ---
 apiVersion: v1
 kind: Service

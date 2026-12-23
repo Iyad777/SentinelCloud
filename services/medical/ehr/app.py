@@ -62,6 +62,31 @@ DEPENDENCY_URLS = os.environ.get("EHR_DEPENDS_ON", "").split(",") if os.environ.
 # In-memory EHR store
 ehr_store = {}
 
+# ── File-based persistence ──
+DATA_FILE = os.environ.get("DATA_FILE", "/data/ehr.json")
+
+
+def _load_from_disk():
+    """Load EHR store from disk if a backup file exists."""
+    global ehr_store
+    try:
+        if os.path.exists(DATA_FILE):
+            with open(DATA_FILE, "r") as f:
+                ehr_store = json.load(f)
+            logger.info("EHR store loaded from %s (%d records)", DATA_FILE, len(ehr_store))
+    except Exception as e:
+        logger.error("Failed to load EHR store from %s: %s", DATA_FILE, e)
+
+
+def _save_to_disk():
+    """Persist EHR store to disk."""
+    try:
+        os.makedirs(os.path.dirname(DATA_FILE), exist_ok=True)
+        with open(DATA_FILE, "w") as f:
+            json.dump(ehr_store, f, indent=2, default=str)
+    except Exception as e:
+        logger.error("Failed to save EHR store to %s: %s", DATA_FILE, e)
+
 # ---------------------------------------------------------------------------
 # Request Tracking Middleware
 # ---------------------------------------------------------------------------
@@ -140,6 +165,7 @@ def create_record():
     }
     is_update = patient_id in ehr_store
     ehr_store[patient_id] = record
+    _save_to_disk()
     action = "updated" if is_update else "created"
     logger.info(f"EHR record {action}", extra={"extra_fields": {"patient_id": patient_id}})
     return jsonify({"status": action, "patient_id": patient_id, "record": record}), 201 if not is_update else 200
@@ -147,6 +173,33 @@ def create_record():
 @app.route("/records", methods=["GET"])
 def list_records():
     return jsonify({"count": len(ehr_store), "patient_ids": list(ehr_store.keys())}), 200
+
+
+@app.route("/backup", methods=["POST"])
+def backup():
+    """Trigger an on-demand backup of the EHR store to disk."""
+    _save_to_disk()
+    return jsonify({"status": "backed_up", "file": DATA_FILE, "record_count": len(ehr_store)}), 200
+
+
+@app.route("/restore", methods=["POST"])
+def restore():
+    """Restore the EHR store from the last saved backup file on disk."""
+    global ehr_store
+    try:
+        if not os.path.exists(DATA_FILE):
+            return jsonify({"status": "error", "error": f"No backup file found at {DATA_FILE}"}), 404
+        with open(DATA_FILE, "r") as f:
+            ehr_store = json.load(f)
+        logger.info("EHR store restored from %s (%d records)", DATA_FILE, len(ehr_store))
+        return jsonify({"status": "restored", "file": DATA_FILE, "record_count": len(ehr_store)}), 200
+    except Exception as e:
+        logger.error("Failed to restore EHR store from %s: %s", DATA_FILE, e)
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+# Load persisted data on startup
+_load_from_disk()
 
 if __name__ == "__main__":
     port = int(os.environ.get("EHR_PORT", 5002))

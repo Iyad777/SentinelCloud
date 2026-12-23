@@ -19,6 +19,7 @@ from backend.core.event_schema import (
     Severity, SystemHealthStatus, ComponentHealth,
     ServiceStatus, ServiceInfo,
 )
+from backend.pipeline.backup_manager import backup_manager, BackupRecord
 from backend.pipeline.processor import pipeline
 
 logger = logging.getLogger("sentinel.api")
@@ -423,6 +424,59 @@ async def list_lab_sessions(user=Depends(get_current_user)):
     return [s.model_dump() for s in _lab_sessions[-50:]]
 
 
+# ── Backup Router ──
+
+backup_router = APIRouter(prefix="/api/backup", tags=["backup"])
+
+
+@backup_router.get("/status")
+async def backup_status(user=Depends(get_current_user)):
+    """Return backup manager status."""
+    return backup_manager.status()
+
+
+@backup_router.get("/list")
+async def backup_list(pod: Optional[str] = None, user=Depends(get_current_user)):
+    """List backups, optionally filtered by pod name."""
+    return {"backups": backup_manager.list_backups(pod_name=pod)}
+
+
+@backup_router.post("/create")
+async def backup_create(pod_name: str, user=Depends(get_current_user)):
+    """Trigger an on-demand backup for a specific medical service."""
+    import asyncio
+
+    record = asyncio.run(backup_manager.create_backup(pod_name))
+    if record:
+        return {"status": "created", "backup": record.model_dump()}
+    return {"status": "error", "error": f"Failed to create backup for {pod_name}"}
+
+
+@backup_router.post("/restore")
+async def backup_restore(pod_name: str, backup_id: str, user=Depends(get_current_user)):
+    """Restore a specific backup to a medical service."""
+    import asyncio
+
+    backups = backup_manager.list_backups(pod_name=pod_name)
+    target = None
+    for b in backups:
+        if b["backup_id"] == backup_id:
+            target = BackupRecord(
+                backup_id=b["backup_id"],
+                pod_name=b["pod_name"],
+                timestamp=datetime.fromisoformat(b["timestamp"]),
+                record_count=b["record_count"],
+                status=b["status"],
+                details=b.get("details", {}),
+            )
+            break
+    if not target:
+        return {"status": "error", "error": f"Backup {backup_id} not found for {pod_name}"}
+
+    result = asyncio.run(backup_manager.restore_backup(pod_name, target))
+    return result
+
+
 # ── Scenarios Router ──
 
 scenarios_router = APIRouter(prefix="/api/scenarios", tags=["scenarios"])
@@ -565,6 +619,7 @@ async def reset_scenarios(user=Depends(get_current_user)):
 # ── Collect all routers ──
 
 from backend.integrations.falco_receiver import falco_router
+from backend.pipeline.backup_manager import backup_manager
 
 all_routers = [
     auth_router,
@@ -578,5 +633,6 @@ all_routers = [
     audit_router,
     lab_router,
     scenarios_router,
+    backup_router,
     falco_router,
 ]

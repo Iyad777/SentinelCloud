@@ -63,6 +63,31 @@ DEPENDENCY_URLS = os.environ.get("BILLING_DEPENDS_ON", "").split(",") if os.envi
 # In-memory invoices
 invoices_store = []
 
+# ── File-based persistence ──
+DATA_FILE = os.environ.get("DATA_FILE", "/data/billing.json")
+
+
+def _load_from_disk():
+    """Load billing store from disk if a backup file exists."""
+    global invoices_store
+    try:
+        if os.path.exists(DATA_FILE):
+            with open(DATA_FILE, "r") as f:
+                invoices_store = json.load(f)
+            logger.info("Billing store loaded from %s (%d records)", DATA_FILE, len(invoices_store))
+    except Exception as e:
+        logger.error("Failed to load billing store from %s: %s", DATA_FILE, e)
+
+
+def _save_to_disk():
+    """Persist billing store to disk."""
+    try:
+        os.makedirs(os.path.dirname(DATA_FILE), exist_ok=True)
+        with open(DATA_FILE, "w") as f:
+            json.dump(invoices_store, f, indent=2, default=str)
+    except Exception as e:
+        logger.error("Failed to save billing store to %s: %s", DATA_FILE, e)
+
 # ---------------------------------------------------------------------------
 # Request Tracking Middleware
 # ---------------------------------------------------------------------------
@@ -134,6 +159,7 @@ def get_invoice():
             "created_at": datetime.now(timezone.utc).isoformat()
         }
         invoices_store.append(invoice)
+        _save_to_disk()
         logger.info("Invoice generated", extra={"extra_fields": {"patient_id": patient_id, "invoice_id": invoice["invoice_id"]}})
         return jsonify({"invoice": invoice}), 201
     return jsonify({"patient_id": patient_id, "invoices": patient_invoices, "count": len(patient_invoices)}), 200
@@ -141,6 +167,33 @@ def get_invoice():
 @app.route("/invoices", methods=["GET"])
 def list_invoices():
     return jsonify({"count": len(invoices_store), "invoices": invoices_store[-50:]}), 200
+
+
+@app.route("/backup", methods=["POST"])
+def backup():
+    """Trigger an on-demand backup of the billing store to disk."""
+    _save_to_disk()
+    return jsonify({"status": "backed_up", "file": DATA_FILE, "record_count": len(invoices_store)}), 200
+
+
+@app.route("/restore", methods=["POST"])
+def restore():
+    """Restore the billing store from the last saved backup file on disk."""
+    global invoices_store
+    try:
+        if not os.path.exists(DATA_FILE):
+            return jsonify({"status": "error", "error": f"No backup file found at {DATA_FILE}"}), 404
+        with open(DATA_FILE, "r") as f:
+            invoices_store = json.load(f)
+        logger.info("Billing store restored from %s (%d records)", DATA_FILE, len(invoices_store))
+        return jsonify({"status": "restored", "file": DATA_FILE, "record_count": len(invoices_store)}), 200
+    except Exception as e:
+        logger.error("Failed to restore billing store from %s: %s", DATA_FILE, e)
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+# Load persisted data on startup
+_load_from_disk()
 
 if __name__ == "__main__":
     port = int(os.environ.get("BILLING_PORT", 5003))

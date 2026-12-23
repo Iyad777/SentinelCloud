@@ -107,6 +107,16 @@ class Settings(BaseSettings):
                     "HTTP traffic instead. Enable only for cold-start research.",
     )
 
+    # ── Backup / Data Resilience ──
+    backup_enabled: bool = Field(
+        default=True,
+        description="Enable scheduled backups of medical microservice data for restore after remediation",
+    )
+    backup_interval_seconds: int = Field(
+        default=300,
+        description="Interval in seconds between scheduled backups of medical services",
+    )
+
     # ── Docker remediation ──
     docker_remediation_enabled: bool = Field(default=True)
     docker_compose_project: str = Field(default="sentinel-cloud")

@@ -69,6 +69,37 @@ drug_inventory = {
     "metformin": 400,
 }
 
+# ── File-based persistence ──
+DATA_FILE = os.environ.get("DATA_FILE", "/data/drug-dispenser.json")
+
+
+def _load_from_disk():
+    """Load drug-dispenser store from disk if a backup file exists."""
+    global dispense_log, drug_inventory
+    try:
+        if os.path.exists(DATA_FILE):
+            with open(DATA_FILE, "r") as f:
+                data = json.load(f)
+            dispense_log = data.get("dispense_log", [])
+            drug_inventory = data.get("drug_inventory", drug_inventory)
+            logger.info("Drug-dispenser store loaded from %s (%d dispenses, %d drugs)", DATA_FILE, len(dispense_log), len(drug_inventory))
+    except Exception as e:
+        logger.error("Failed to load drug-dispenser store from %s: %s", DATA_FILE, e)
+
+
+def _save_to_disk():
+    """Persist drug-dispenser store to disk."""
+    try:
+        os.makedirs(os.path.dirname(DATA_FILE), exist_ok=True)
+        data = {
+            "dispense_log": dispense_log,
+            "drug_inventory": drug_inventory,
+        }
+        with open(DATA_FILE, "w") as f:
+            json.dump(data, f, indent=2, default=str)
+    except Exception as e:
+        logger.error("Failed to save drug-dispenser store to %s: %s", DATA_FILE, e)
+
 # ---------------------------------------------------------------------------
 # Request Tracking Middleware
 # ---------------------------------------------------------------------------
@@ -143,12 +174,42 @@ def dispense():
         "dispensed_at": datetime.now(timezone.utc).isoformat()
     }
     dispense_log.append(record)
+    _save_to_disk()
     logger.info("Drug dispensed", extra={"extra_fields": {"drug": drug, "quantity": quantity, "patient_id": patient_id}})
     return jsonify({"status": "dispensed", "record": record}), 201
 
 @app.route("/inventory", methods=["GET"])
 def inventory():
     return jsonify({"inventory": drug_inventory}), 200
+
+
+@app.route("/backup", methods=["POST"])
+def backup():
+    """Trigger an on-demand backup of the drug-dispenser store to disk."""
+    _save_to_disk()
+    return jsonify({"status": "backed_up", "file": DATA_FILE, "dispense_count": len(dispense_log)}), 200
+
+
+@app.route("/restore", methods=["POST"])
+def restore():
+    """Restore the drug-dispenser store from the last saved backup file on disk."""
+    global dispense_log, drug_inventory
+    try:
+        if not os.path.exists(DATA_FILE):
+            return jsonify({"status": "error", "error": f"No backup file found at {DATA_FILE}"}), 404
+        with open(DATA_FILE, "r") as f:
+            data = json.load(f)
+        dispense_log = data.get("dispense_log", [])
+        drug_inventory = data.get("drug_inventory", drug_inventory)
+        logger.info("Drug-dispenser store restored from %s (%d dispenses, %d drugs)", DATA_FILE, len(dispense_log), len(drug_inventory))
+        return jsonify({"status": "restored", "file": DATA_FILE, "dispense_count": len(dispense_log)}), 200
+    except Exception as e:
+        logger.error("Failed to restore drug-dispenser store from %s: %s", DATA_FILE, e)
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+# Load persisted data on startup
+_load_from_disk()
 
 if __name__ == "__main__":
     port = int(os.environ.get("DISPENSER_PORT", 5001))

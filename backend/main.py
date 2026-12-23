@@ -33,6 +33,7 @@ from backend.config import settings
 from backend.api.routes import all_routers
 from backend.websocket.manager import sio, broadcast_event, broadcast_detection, broadcast_incident, broadcast_action, broadcast_service_update
 from backend.pipeline.processor import pipeline
+from backend.pipeline.backup_manager import backup_manager
 
 # ── Logging ──
 
@@ -135,10 +136,20 @@ async def lifespan(app: FastAPI):
     log_tailer = LogTailIngester(pipeline)
     log_tailer.start()
 
+    # Start backup scheduler (DATA RESILIENCE — pre-attack restore points)
+    if getattr(settings, "backup_enabled", True):
+        backup_manager.start()
+        logger.info("Backup scheduler started")
+    else:
+        logger.info("Backup scheduler disabled")
+
     yield
 
     traffic_generator.stop()
     log_tailer.stop()
+
+    # Stop backup scheduler
+    backup_manager.stop()
     logger.info("SentinelCloud backend shutting down")
 
 
