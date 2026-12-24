@@ -1,0 +1,40 @@
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: DenySMBEgress
+metadata:
+  name: deny-smb-in-medical
+spec:
+  match:
+    kinds:
+      - apiGroups: ["cilium.io"]
+        kinds: ["CiliumNetworkPolicy"]
+    namespaces: ["medical"]
+  parameters:
+    namespaces: ["medical"]
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: DenyHostNetwork
+metadata:
+  name: deny-hostnetwork-medical
+spec:
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+      - apiGroups: ["apps"]
+        kinds: ["Deployment"]
+    namespaces: ["medical"]
+  parameters:
+    namespaces: ["medical"]
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: DenyExternalIngress
+metadata:
+  name: deny-external-ingress-medical
+spec:
+  match:
+    kinds:
+      - apiGroups: ["cilium.io"]
+        kinds: ["CiliumNetworkPolicy"]
+    namespaces: ["medical"]
+  parameters:
+    namespaces: ["medical"]

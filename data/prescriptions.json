@@ -1,0 +1,18 @@
+{
+  "prescriptions": [
+    {
+      "rx_id": "RX-99214",
+      "patient_id": "PT-7821",
+      "medication": "Regular Insulin",
+      "dosage": "10 units",
+      "auth": true
+    },
+    {
+      "rx_id": "RX-99215",
+      "patient_id": "PT-8941",
+      "medication": "Morphine Sulfate",
+      "dosage": "2mg",
+      "auth": true
+    }
+  ]
+}

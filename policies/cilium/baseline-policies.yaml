@@ -1,0 +1,201 @@
+# Cilium Network Policies – Baseline
+# Applied during initial deployment to define allowed traffic patterns.
+
+---
+# Permit the backend to reach medical APIs with SPIRE-backed mutual authentication.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-backend-to-medical-services
+  namespace: medical
+spec:
+  endpointSelector:
+    matchLabels:
+      tier: medical
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: sentinel-backend
+            k8s:io.kubernetes.pod.namespace: sentinel
+      toPorts:
+        - ports:
+            - port: "5000"
+              protocol: TCP
+            - port: "5001"
+              protocol: TCP
+            - port: "5002"
+              protocol: TCP
+            - port: "5003"
+              protocol: TCP
+      authentication:
+        mode: required
+
+---
+# Permit the declared Vitals -> EHR dependency with mutual authentication.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-vitals-to-ehr
+  namespace: medical
+spec:
+  endpointSelector:
+    matchLabels:
+      app: ehr
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: vitals
+      toPorts:
+        - ports:
+            - port: "5002"
+              protocol: TCP
+      authentication:
+        mode: required
+
+---
+# Permit the declared Drug Dispenser -> Vitals dependency with mutual authentication.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-drug-dispenser-to-vitals
+  namespace: medical
+spec:
+  endpointSelector:
+    matchLabels:
+      app: vitals
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: drug-dispenser
+      toPorts:
+        - ports:
+            - port: "5000"
+              protocol: TCP
+      authentication:
+        mode: required
+
+---
+# Permit the declared Billing -> EHR dependency with mutual authentication.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-billing-to-ehr
+  namespace: medical
+spec:
+  endpointSelector:
+    matchLabels:
+      app: ehr
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: billing
+      toPorts:
+        - ports:
+            - port: "5002"
+              protocol: TCP
+      authentication:
+        mode: required
+
+---
+# Permit only the declared service dependency egress paths.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-drug-dispenser-egress
+  namespace: medical
+spec:
+  endpointSelector:
+    matchLabels:
+      app: drug-dispenser
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app: vitals
+            k8s:io.kubernetes.pod.namespace: medical
+      toPorts:
+        - ports:
+            - port: "5000"
+              protocol: TCP
+      authentication:
+        mode: required
+
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-billing-egress
+  namespace: medical
+spec:
+  endpointSelector:
+    matchLabels:
+      app: billing
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app: ehr
+            k8s:io.kubernetes.pod.namespace: medical
+      toPorts:
+        - ports:
+            - port: "5002"
+              protocol: TCP
+      authentication:
+        mode: required
+
+---
+# Deny SMB (port 445) egress and ingress for every medical workload.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: deny-smb-egress
+  namespace: medical
+spec:
+  description: "Deny SMB (port 445) in both directions in the medical namespace"
+  endpointSelector: {}
+  egressDeny:
+    - toPorts:
+        - ports:
+            - port: "445"
+              protocol: TCP
+  ingressDeny:
+    - toPorts:
+        - ports:
+            - port: "445"
+              protocol: TCP
+
+---
+# Deny all traffic for quarantined pods.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: quarantine-template
+  namespace: medical
+spec:
+  description: "Deny all traffic for pods labeled suspect=true"
+  endpointSelector:
+    matchLabels:
+      suspect: "true"
+  ingressDeny:
+    - {}
+  egressDeny:
+    - {}
+
+---
+# Allow DNS resolution for medical pods.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: medical
+spec:
+  endpointSelector: {}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP

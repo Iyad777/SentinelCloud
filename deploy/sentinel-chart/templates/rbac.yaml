@@ -1,0 +1,78 @@
+{{- $medicalNs := .Values.medical.namespace }}
+{{- $intelligenceNs := .Values.intelligence.namespace }}
+{{- $controllerNs := .Values.orchestrator.namespace }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sentinel-controller
+  namespace: {{ $controllerNs }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sentinel-controller
+  namespace: {{ $medicalNs }}
+rules:
+  - apiGroups: ["sentinel.io"]
+    resources: ["securityalerts"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["sentinel.io"]
+    resources: ["securityalerts/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale", "replicasets"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnetworkpolicies"]
+    verbs: ["get", "list", "create"]
+  - apiGroups: [""]
+    resources: ["events", "services"]
+    verbs: ["get", "list", "watch", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sentinel-controller
+  namespace: {{ $medicalNs }}
+subjects:
+  - kind: ServiceAccount
+    name: sentinel-controller
+    namespace: {{ $controllerNs }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sentinel-controller
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sentinel-intelligence
+  namespace: {{ $intelligenceNs }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sentinel-intelligence
+  namespace: {{ $medicalNs }}
+rules:
+  - apiGroups: ["sentinel.io"]
+    resources: ["securityalerts"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sentinel-intelligence
+  namespace: {{ $medicalNs }}
+subjects:
+  - kind: ServiceAccount
+    name: sentinel-intelligence
+    namespace: {{ $intelligenceNs }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sentinel-intelligence

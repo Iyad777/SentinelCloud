@@ -1,0 +1,49 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# Next.js
+/.next/
+/out/
+/build
+/dist
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+env/
+venv/
+.pytest_cache/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Database & Runtime
+data/*.db*
+data/*.sqlite*
+data/*.log
+/data/backups/
+/data/database_backups/
+
+# Environment variables
+.env
+.env*.local
+!.env.example
+
+# Vercel & Typescript
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+
+# OS Files
+.DS_Store
+.DS_Store?
+._*

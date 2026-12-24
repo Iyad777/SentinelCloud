@@ -1,0 +1,8 @@
+ebpf:
+  enabled: true
+
+falcosidekick:
+  enabled: true
+  config:
+    webhook:
+      address: http://sentinel-backend.sentinel.svc.cluster.local:5050/api/v1/alerts/falco

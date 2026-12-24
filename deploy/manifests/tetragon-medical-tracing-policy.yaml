@@ -1,0 +1,24 @@
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: sentinel-medical-syscalls
+spec:
+  podSelector:
+    matchLabels:
+      tier: medical
+  kprobes:
+    - call: sys_execve
+      syscall: true
+      selectors:
+        - matchActions:
+            - action: Post
+    - call: sys_connect
+      syscall: true
+      selectors:
+        - matchActions:
+            - action: Post
+    - call: sys_rename
+      syscall: true
+      selectors:
+        - matchActions:
+            - action: Post

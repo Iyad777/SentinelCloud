@@ -1,0 +1,33 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: sentinel-backend
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["backend:5050"]
+
+  - job_name: streaming-anomaly-detector
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["streaming-anomaly-detector:8080"]
+
+  - job_name: mape-k-controller
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["mape-k-controller:8083"]
+
+  - job_name: tetragon-kafka-forwarder
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["tetragon-kafka-forwarder:8082"]
+
+  - job_name: medical-services
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - "vitals:5000"
+          - "drug-dispenser:5001"
+          - "ehr:5002"
+          - "billing:5003"

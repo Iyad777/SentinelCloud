@@ -1,0 +1,97 @@
+# SentinelCloud-Advanced Helm Values
+# Override these values for your environment
+
+# -- Global settings
+global:
+  imageRegistry: "sentinelcloud"
+  imagePullPolicy: IfNotPresent
+
+# -- Medical Microservices
+medical:
+  namespace: medical
+  vitals:
+    replicas: 2
+    image: sentinelcloud/vitals:latest
+    port: 5000
+    critical: true
+  drugDispenser:
+    replicas: 2
+    image: sentinelcloud/drug-dispenser:latest
+    port: 5001
+    critical: true
+  ehr:
+    replicas: 1
+    image: sentinelcloud/ehr:latest
+    port: 5002
+    critical: false
+    runtimeClassName: kata-qemu
+  billing:
+    replicas: 1
+    image: sentinelcloud/billing:latest
+    port: 5003
+    critical: false
+
+# -- Intelligence Plane
+intelligence:
+  namespace: sentinel
+  anomalyDetector:
+    replicas: 1
+    image: sentinelcloud/streaming-anomaly-detector:latest
+    port: 8080
+    anomalyThreshold: "0.99"
+    anomalyMinBaselineEvents: "100"
+    anomalyBaselineWindowSize: "1000"
+    hmmThreshold: "-5.0"
+    hmmWindowSize: "10"
+    hmmNStates: "5"
+    hmmTrainingTarget: "500"
+    hmmStateEncoding: syscall_port_extension_binary_v1
+    iforestNTrees: "100"
+    iforestWindowSize: "500"
+  diagnosisService:
+    replicas: 1
+    image: sentinelcloud/diagnosis-service:latest
+    port: 8081
+    lookbackSeconds: "60"
+  tetragonForwarder:
+    image: sentinelcloud/tetragon-kafka-forwarder:latest
+    port: 8082
+
+# -- Orchestrator (MAPE-K Controller)
+orchestrator:
+  namespace: sentinel
+  replicas: 1
+  image: sentinelcloud/mape-k-controller:latest
+  port: 8083
+  safetyTimeoutSeconds: "3"
+  remediationTimeoutSeconds: "120"
+  ansibleFallbackEnabled: true
+  ansiblePlaybook: /app/ansible/remediate_pod.yml
+
+# -- Kafka (Strimzi)
+kafka:
+  enabled: true
+  bootstrapServers: "kafka-kafka-bootstrap.sentinel.svc.cluster.local:9092"
+  telemetryTopic: sentinel.telemetry
+  normalizedTopic: sentinel.telemetry.normalized
+  alertsTopic: sentinel.alerts
+  topics:
+    telemetry: sentinel.telemetry
+    normalized: sentinel.telemetry.normalized
+    alerts: sentinel.alerts
+
+# -- ClickHouse
+clickhouse:
+  enabled: true
+  host: "clickhouse.sentinel.svc.cluster.local"
+  port: 9000
+  database: sentinel
+
+# -- FastAPI control-plane service
+backend:
+  namespace: sentinel
+  image: sentinelcloud/backend:latest
+  replicas: 1
+  port: 5050
+  secretName: sentinel-backend-secrets
+  corsOrigins: "http://localhost:3000,http://localhost:5050"

@@ -1,0 +1,137 @@
+{{- $ns := .Values.backend.namespace }}
+{{- $kafka := .Values.kafka }}
+{{- $ch := .Values.clickhouse }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-backend
+  namespace: {{ $ns }}
+  labels:
+    app: sentinel-backend
+    plane: control
+spec:
+  replicas: {{ .Values.backend.replicas }}
+  selector:
+    matchLabels:
+      app: sentinel-backend
+  template:
+    metadata:
+      labels:
+        app: sentinel-backend
+        plane: control
+    spec:
+      containers:
+        - name: backend
+          image: {{ .Values.backend.image }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.backend.port }}
+          env:
+            - name: PORT
+              value: {{ .Values.backend.port | quote }}
+            - name: SENTINEL_MODE
+              value: live
+            - name: SENTINEL_HOST
+              value: 0.0.0.0
+            - name: SENTINEL_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.secretName }}
+                  key: secret-key
+            - name: SENTINEL_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.secretName }}
+                  key: admin-user
+            - name: SENTINEL_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.secretName }}
+                  key: admin-password
+            - name: SENTINEL_CORS_ORIGINS
+              value: {{ .Values.backend.corsOrigins | quote }}
+            - name: SENTINEL_KAFKA_ENABLED
+              value: "true"
+            - name: SENTINEL_KAFKA_BOOTSTRAP_SERVERS
+              value: {{ $kafka.bootstrapServers | quote }}
+            - name: SENTINEL_KAFKA_TELEMETRY_TOPIC
+              value: {{ $kafka.telemetryTopic | quote }}
+            - name: SENTINEL_KAFKA_NORMALIZED_TOPIC
+              value: {{ $kafka.normalizedTopic | quote }}
+            - name: SENTINEL_KAFKA_ALERTS_TOPIC
+              value: {{ $kafka.alertsTopic | quote }}
+            - name: SENTINEL_CLICKHOUSE_ENABLED
+              value: "true"
+            - name: SENTINEL_CLICKHOUSE_HOST
+              value: {{ $ch.host | quote }}
+            - name: SENTINEL_CLICKHOUSE_PORT
+              value: {{ $ch.port | quote }}
+            - name: SENTINEL_CLICKHOUSE_DB
+              value: {{ $ch.database | quote }}
+            - name: SENTINEL_KUBERNETES_ENABLED
+              value: "true"
+            - name: SENTINEL_FALCO_ENABLED
+              value: "true"
+            - name: SENTINEL_TETRAGON_ENABLED
+              value: "true"
+            - name: SENTINEL_PROMETHEUS_ENABLED
+              value: "true"
+            - name: SENTINEL_VITALS_URL
+              value: "http://vitals.{{ .Values.medical.namespace }}.svc.cluster.local:{{ .Values.medical.vitals.port }}"
+            - name: SENTINEL_DRUG_DISPENSER_URL
+              value: "http://drug-dispenser.{{ .Values.medical.namespace }}.svc.cluster.local:{{ .Values.medical.drugDispenser.port }}"
+            - name: SENTINEL_EHR_URL
+              value: "http://ehr.{{ .Values.medical.namespace }}.svc.cluster.local:{{ .Values.medical.ehr.port }}"
+            - name: SENTINEL_BILLING_URL
+              value: "http://billing.{{ .Values.medical.namespace }}.svc.cluster.local:{{ .Values.medical.billing.port }}"
+            - name: SENTINEL_ANOMALY_DETECTOR_URL
+              value: "http://streaming-anomaly-detector.{{ .Values.intelligence.namespace }}.svc.cluster.local:{{ .Values.intelligence.anomalyDetector.port }}"
+            - name: SENTINEL_DIAGNOSIS_SERVICE_URL
+              value: "http://diagnosis-service.{{ .Values.intelligence.namespace }}.svc.cluster.local:{{ .Values.intelligence.diagnosisService.port }}"
+            - name: SENTINEL_MAPE_K_CONTROLLER_URL
+              value: "http://mape-k-controller.{{ .Values.orchestrator.namespace }}.svc.cluster.local:{{ .Values.orchestrator.port }}"
+            - name: SENTINEL_MAPE_K_ENABLED
+              value: "true"
+            - name: SENTINEL_ANOMALY_THRESHOLD
+              value: {{ .Values.intelligence.anomalyDetector.anomalyThreshold | quote }}
+            - name: SENTINEL_ANOMALY_MIN_BASELINE_EVENTS
+              value: {{ .Values.intelligence.anomalyDetector.anomalyMinBaselineEvents | quote }}
+            - name: SENTINEL_ANOMALY_BASELINE_WINDOW_SIZE
+              value: {{ .Values.intelligence.anomalyDetector.anomalyBaselineWindowSize | quote }}
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: {{ .Values.backend.port }}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: {{ .Values.backend.port }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentinel-backend
+  namespace: {{ $ns }}
+  labels:
+    app: sentinel-backend
+spec:
+  type: ClusterIP
+  selector:
+    app: sentinel-backend
+  ports:
+    - name: http
+      port: {{ .Values.backend.port }}
+      targetPort: {{ .Values.backend.port }}

@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: SentinelCloud
+    orgId: 1
+    folder: SentinelCloud
+    type: file
+    disableDeletion: true
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

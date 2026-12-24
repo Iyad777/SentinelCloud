@@ -1,0 +1,16 @@
+{
+  "ledger": [
+    {
+      "claim_id": "CLM-48201",
+      "icd10": "E11.9",
+      "amount": 1250.0,
+      "verified": true
+    },
+    {
+      "claim_id": "CLM-48202",
+      "icd10": "I10",
+      "amount": 420.5,
+      "verified": true
+    }
+  ]
+}

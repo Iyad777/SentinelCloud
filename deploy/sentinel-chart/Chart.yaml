@@ -1,0 +1,17 @@
+apiVersion: v2
+name: sentinel-chart
+description: SentinelCloud-Advanced – eBPF-Driven Autonomous Cyber-Resilience for Medical Microservices
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+
+keywords:
+  - ebpf
+  - security
+  - kubernetes
+  - medical
+  - microservices
+  - anomaly-detection
+
+maintainers:
+  - name: SentinelCloud Team

@@ -1,0 +1,25 @@
+{
+  "records": [
+    {
+      "patient_id": "PT-7821",
+      "name": "Elena Rostova",
+      "dob": "1982-04-12",
+      "blood_type": "A+",
+      "status": "stable"
+    },
+    {
+      "patient_id": "PT-8941",
+      "name": "Marcus Vance",
+      "dob": "1975-11-03",
+      "blood_type": "O-",
+      "status": "critical_care"
+    },
+    {
+      "patient_id": "PT-9012",
+      "name": "Amina Chen",
+      "dob": "1990-07-29",
+      "blood_type": "B+",
+      "status": "post_op"
+    }
+  ]
+}

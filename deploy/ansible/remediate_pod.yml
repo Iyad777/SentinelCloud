@@ -1,0 +1,131 @@
+---
+# SentinelCloud Ansible fallback for the constrained medical lab namespace.
+- name: SentinelCloud remediation fallback
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    target_pod: ""
+    target_namespace: medical
+    action_type: quarantine_only
+
+  tasks:
+    - name: Validate target scope
+      ansible.builtin.assert:
+        that:
+          - target_pod is match('^(ehr|vitals|billing|drug-dispenser)(-[a-z0-9]+)*$')
+          - target_namespace == 'medical'
+          - action_type in ['quarantine_only', 'redeploy', 'restart_dependency']
+        fail_msg: "Refusing an out-of-scope remediation request."
+
+    - name: Read target pod labels
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - get
+          - pod
+          - "{{ target_pod }}"
+          - --namespace
+          - "{{ target_namespace }}"
+          - -o
+          - jsonpath={.metadata.labels.app}
+      register: target_app
+      changed_when: false
+
+    - name: Require a managed application label
+      ansible.builtin.assert:
+        that:
+          - target_app.stdout | length > 0
+        fail_msg: "Target pod is not managed by a labeled application."
+
+    - name: Mark target pod for quarantine
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - label
+          - pod
+          - "{{ target_pod }}"
+          - --namespace
+          - "{{ target_namespace }}"
+          - suspect=true
+          - --overwrite
+      when: action_type == 'quarantine_only'
+
+    - name: Create temporary quarantine policy
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .yaml
+      register: quarantine_manifest
+      when: action_type == 'quarantine_only'
+
+    - name: Write quarantine policy
+      ansible.builtin.copy:
+        dest: "{{ quarantine_manifest.path }}"
+        mode: "0600"
+        content: |
+          apiVersion: cilium.io/v2
+          kind: CiliumNetworkPolicy
+          metadata:
+            name: ansible-quarantine-{{ target_pod }}
+            namespace: {{ target_namespace }}
+          spec:
+            endpointSelector:
+              matchLabels:
+                app: {{ target_app.stdout }}
+                suspect: "true"
+            ingressDeny:
+              - {}
+            egressDeny:
+              - {}
+      when: action_type == 'quarantine_only'
+
+    - name: Apply quarantine policy
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - apply
+          - -f
+          - "{{ quarantine_manifest.path }}"
+      when: action_type == 'quarantine_only'
+
+    - name: Remove temporary quarantine policy file
+      ansible.builtin.file:
+        path: "{{ quarantine_manifest.path }}"
+        state: absent
+      when: action_type == 'quarantine_only'
+
+    - name: Delete pod for deployment recreation
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - delete
+          - pod
+          - "{{ target_pod }}"
+          - --namespace
+          - "{{ target_namespace }}"
+          - --wait=true
+          - --timeout=30s
+      when: action_type == 'redeploy'
+
+    - name: Restart application deployment
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - rollout
+          - restart
+          - "deployment/{{ target_app.stdout }}"
+          - --namespace
+          - "{{ target_namespace }}"
+      when: action_type == 'restart_dependency'
+
+    - name: Wait for deployment rollout
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - rollout
+          - status
+          - "deployment/{{ target_app.stdout }}"
+          - --namespace
+          - "{{ target_namespace }}"
+          - --timeout=120s
+      when: action_type in ['redeploy', 'restart_dependency']

@@ -1,0 +1,60 @@
+grafana:
+  enabled: true
+  plugins:
+    - grafana-clickhouse-datasource
+  additionalDataSources:
+    - name: ClickHouse
+      uid: clickhouse
+      type: grafana-clickhouse-datasource
+      access: proxy
+      jsonData:
+        host: clickhouse.sentinel.svc.cluster.local
+        port: 9000
+        protocol: native
+        secure: false
+        username: default
+        defaultDatabase: sentinel
+
+prometheus:
+  enabled: true
+  prometheusSpec:
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    additionalScrapeConfigs:
+      - job_name: sentinel-backend
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["sentinel-backend.sentinel.svc.cluster.local:5050"]
+      - job_name: streaming-anomaly-detector
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["streaming-anomaly-detector.sentinel.svc.cluster.local:8080"]
+      - job_name: mape-k-controller
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["mape-k-controller.sentinel.svc.cluster.local:8083"]
+      - job_name: tetragon-kafka-forwarder
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["tetragon-kafka-forwarder.sentinel.svc.cluster.local:8082"]
+      - job_name: medical-services
+        metrics_path: /metrics
+        static_configs:
+          - targets:
+              - "vitals.medical.svc.cluster.local:5000"
+              - "drug-dispenser.medical.svc.cluster.local:5001"
+              - "ehr.medical.svc.cluster.local:5002"
+              - "billing.medical.svc.cluster.local:5003"
+      - job_name: cilium-agent
+        static_configs:
+          - targets: ["cilium-agent.kube-system.svc.cluster.local:9962"]
+      - job_name: hubble
+        static_configs:
+          - targets: ["hubble-metrics.kube-system.svc.cluster.local:9965"]
+      - job_name: tetragon
+        static_configs:
+          - targets: ["tetragon.kube-system.svc.cluster.local:2112"]
+      - job_name: falcosidekick
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["falco-falcosidekick.falco.svc.cluster.local:2801"]

@@ -1,0 +1,46 @@
+cluster:
+  name: sentinel
+
+operator:
+  replicas: 1
+  prometheus:
+    enabled: true
+
+ipam:
+  mode: kubernetes
+
+policyEnforcementMode: always
+
+encryption:
+  enabled: true
+  type: wireguard
+
+authentication:
+  mutual:
+    spire:
+      enabled: true
+
+spire:
+  install:
+    enabled: true
+
+hubble:
+  enabled: true
+  relay:
+    enabled: true
+  ui:
+    enabled: true
+  metrics:
+    enabled:
+      - dns
+      - drop
+      - flow
+      - http
+      - icmp
+      - port-distribution
+      - tcp
+    serviceMonitor:
+      enabled: true
+
+prometheus:
+  enabled: true

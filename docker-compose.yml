@@ -1,0 +1,393 @@
+name: sentinel-cloud
+
+services:
+  # ── Infrastructure ──
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "127.0.0.1:2181:2181"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_RETENTION_HOURS: 168
+    ports:
+      - "127.0.0.1:9092:9092"
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  kafka-topics-init:
+    image: confluentinc/cp-kafka:7.5.0
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists --topic sentinel.telemetry --partitions 3 --replication-factor 1
+        kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists --topic sentinel.telemetry.normalized --partitions 3 --replication-factor 1
+        kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists --topic sentinel.alerts --partitions 3 --replication-factor 1
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:23.8
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: sentinel
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+    ports:
+      - "127.0.0.1:8123:8123"   # HTTP
+      - "127.0.0.1:9000:9000"   # Native
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - database_backups:/var/lib/clickhouse/backups
+      - ./deploy/clickhouse/config.d/backups.xml:/etc/clickhouse-server/config.d/backups.xml:ro
+      - ./deploy/clickhouse/init.sql:/docker-entrypoint-initdb.d/001-sentinel.sql:ro
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - backend
+      - streaming-anomaly-detector
+      - vitals
+      - drug-dispenser
+      - ehr
+      - billing
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-sentinel-admin-2026}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+      - clickhouse
+
+  # ── Medical Services ──
+  vitals:
+    build: ./services/medical/vitals
+    restart: unless-stopped
+    environment:
+      PORT: 5000
+      VITALS_DEPENDS_ON: ""
+      LOG_FILE: /var/log/sentinel/vitals.jsonl
+    volumes:
+      - medical_logs:/var/log/sentinel
+    ports:
+      - "127.0.0.1:5000:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  drug-dispenser:
+    build: ./services/medical/drug-dispenser
+    restart: unless-stopped
+    environment:
+      PORT: 5001
+      DRUG_DISPENSER_DEPENDS_ON: "http://vitals:5000"
+      LOG_FILE: /var/log/sentinel/drug-dispenser.jsonl
+    volumes:
+      - medical_logs:/var/log/sentinel
+    ports:
+      - "127.0.0.1:5001:5001"
+    depends_on:
+      - vitals
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ehr:
+    build: ./services/medical/ehr
+    restart: unless-stopped
+    environment:
+      PORT: 5002
+      EHR_DEPENDS_ON: ""
+      LOG_FILE: /var/log/sentinel/ehr.jsonl
+    volumes:
+      - medical_logs:/var/log/sentinel
+    ports:
+      - "127.0.0.1:5002:5002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5002/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  billing:
+    build: ./services/medical/billing
+    restart: unless-stopped
+    environment:
+      PORT: 5003
+      BILLING_DEPENDS_ON: "http://ehr:5002"
+      LOG_FILE: /var/log/sentinel/billing.jsonl
+    volumes:
+      - medical_logs:/var/log/sentinel
+    ports:
+      - "127.0.0.1:5003:5003"
+    depends_on:
+      - ehr
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5003/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Intelligence Services ──
+  streaming-anomaly-detector:
+    build:
+      context: .
+      dockerfile: services/intelligence/streaming-anomaly-detector/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 8080
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TELEMETRY_TOPIC: sentinel.telemetry.normalized
+      KAFKA_ALERTS_TOPIC: sentinel.alerts
+      KAFKA_ENABLED: "true"
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 9000
+      CLICKHOUSE_DB: sentinel
+      ANOMALY_THRESHOLD: ${ANOMALY_THRESHOLD:-0.99}
+      ANOMALY_MIN_BASELINE_EVENTS: ${ANOMALY_MIN_BASELINE_EVENTS:-100}
+      ANOMALY_BASELINE_WINDOW_SIZE: ${ANOMALY_BASELINE_WINDOW_SIZE:-1000}
+      HMM_THRESHOLD: "-5.0"
+      HMM_WINDOW_SIZE: ${HMM_WINDOW_SIZE:-10}
+      HMM_N_STATES: ${HMM_N_STATES:-5}
+      HMM_TRAINING_TARGET: ${HMM_TRAINING_TARGET:-500}
+      HMM_STATE_ENCODING: syscall_port_extension_binary_v1
+      MODEL_SAVE_PATH: /data/models
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - kafka
+      - clickhouse
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - anomaly_models:/data/models
+
+  tetragon-kafka-forwarder:
+    build: ./services/intelligence/tetragon-kafka-forwarder
+    restart: unless-stopped
+    environment:
+      PORT: 8082
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TELEMETRY_TOPIC: sentinel.telemetry
+      KAFKA_ALERTS_TOPIC: sentinel.alerts
+      FORWARDER_MODE: file
+      TETRAGON_EXPORT_PATH: /logs/tetragon/tetragon.log
+      FALCO_ALERT_PATH: /logs/falco/events.json
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on:
+      - kafka
+    volumes:
+      - tetragon_logs:/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8082/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  diagnosis-service:
+    build: ./services/intelligence/diagnosis-service
+    restart: unless-stopped
+    environment:
+      PORT: 8081
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 9000
+      CLICKHOUSE_DB: sentinel
+      ENABLE_IN_MEMORY_FALLBACK: "false"
+      LOOKBACK_SECONDS: "60"
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      - clickhouse
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8081/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mape-k-controller:
+    build:
+      context: .
+      dockerfile: services/orchestrator/mape-k-controller/Dockerfile
+    restart: unless-stopped
+    environment:
+      OVERRIDE_PORT: 8083
+      DIAGNOSIS_SERVICE_URL: http://diagnosis-service:8081
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 9000
+      CLICKHOUSE_DB: sentinel
+      SAFETY_TIMEOUT_SECONDS: "3"
+      REMEDIATION_TIMEOUT_SECONDS: "120"
+      ANSIBLE_FALLBACK_ENABLED: "false"
+      SIMULATION_MODE: "true"
+      ANSIBLE_PLAYBOOK: /app/ansible/remediate_pod.yml
+    ports:
+      - "127.0.0.1:8083:8083"
+    depends_on:
+      - diagnosis-service
+      - clickhouse
+    # The controller runs Kopf which expects Kubernetes; in lab mode we run the Flask override API.
+    command: ["python", "-c", "from controller import run_override_api; run_override_api()"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8083/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── SentinelCloud Backend ──
+  backend:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      SENTINEL_MODE: lab
+      SENTINEL_HOST: 0.0.0.0
+      SENTINEL_PORT: 5050
+      SENTINEL_SECRET_KEY: ${SENTINEL_SECRET_KEY:?Set SENTINEL_SECRET_KEY in .env}
+      SENTINEL_ADMIN_USER: ${SENTINEL_ADMIN_USER:-admin}
+      SENTINEL_ADMIN_PASSWORD: ${SENTINEL_ADMIN_PASSWORD:?Set SENTINEL_ADMIN_PASSWORD in .env}
+      SENTINEL_CORS_ORIGINS: http://localhost:3000,http://localhost:5050
+      SENTINEL_KAFKA_ENABLED: "true"
+      SENTINEL_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SENTINEL_KAFKA_TELEMETRY_TOPIC: sentinel.telemetry
+      SENTINEL_KAFKA_NORMALIZED_TOPIC: sentinel.telemetry.normalized
+      SENTINEL_KAFKA_ALERTS_TOPIC: sentinel.alerts
+      SENTINEL_CLICKHOUSE_ENABLED: "true"
+      SENTINEL_CLICKHOUSE_HOST: clickhouse
+      SENTINEL_CLICKHOUSE_PORT: 9000
+      SENTINEL_CLICKHOUSE_DB: sentinel
+      SENTINEL_KUBERNETES_ENABLED: "false"
+      SENTINEL_VITALS_URL: http://vitals:5000
+      SENTINEL_DRUG_DISPENSER_URL: http://drug-dispenser:5001
+      SENTINEL_EHR_URL: http://ehr:5002
+      SENTINEL_BILLING_URL: http://billing:5003
+      SENTINEL_ANOMALY_DETECTOR_URL: http://streaming-anomaly-detector:8080
+      SENTINEL_DIAGNOSIS_SERVICE_URL: http://diagnosis-service:8081
+      SENTINEL_FALCO_ENABLED: "true"
+      SENTINEL_ANOMALY_THRESHOLD: ${ANOMALY_THRESHOLD:-0.99}
+      SENTINEL_ANOMALY_MIN_BASELINE_EVENTS: ${ANOMALY_MIN_BASELINE_EVENTS:-100}
+      SENTINEL_ANOMALY_BASELINE_WINDOW_SIZE: ${ANOMALY_BASELINE_WINDOW_SIZE:-1000}
+      SENTINEL_HMM_WINDOW_SIZE: ${HMM_WINDOW_SIZE:-10}
+      SENTINEL_HMM_N_STATES: ${HMM_N_STATES:-5}
+      SENTINEL_HMM_TRAINING_TARGET: ${HMM_TRAINING_TARGET:-500}
+      SENTINEL_HMM_STATE_ENCODING: syscall_port_extension_binary_v1
+      SENTINEL_DETECTOR_ENABLED: "true"
+      SENTINEL_MAPE_K_CONTROLLER_URL: http://mape-k-controller:8083
+      SENTINEL_MAPE_K_ENABLED: "true"
+      SENTINEL_SQLITE_PATH: /data/sentinel.db
+      SENTINEL_BACKUP_DIR: /data/backups
+      SENTINEL_DATABASE_BACKUP_DIR: /data/database_backups
+      SENTINEL_DATABASE_BACKUP_INTERVAL_MINUTES: ${DATABASE_BACKUP_INTERVAL_MINUTES:-15}
+      SENTINEL_DATABASE_BACKUP_RETENTION_DAYS: ${DATABASE_BACKUP_RETENTION_DAYS:-7}
+      SENTINEL_CLICKHOUSE_BACKUP_DISK: backups
+      SENTINEL_EHR_LOG_PATH: /data/medical-logs/ehr.jsonl
+      SENTINEL_VITALS_LOG_PATH: /data/medical-logs/vitals.jsonl
+      SENTINEL_BILLING_LOG_PATH: /data/medical-logs/billing.jsonl
+      SENTINEL_DRUG_DISPENSER_LOG_PATH: /data/medical-logs/drug-dispenser.jsonl
+      SENTINEL_DOCKER_REMEDIATION_ENABLED: "false"
+      SENTINEL_DOCKER_COMPOSE_PROJECT: sentinel-cloud
+    ports:
+      - "${SENTINEL_BIND_IP:-127.0.0.1}:5050:5050"
+    depends_on:
+      - kafka
+      - clickhouse
+      - vitals
+      - drug-dispenser
+      - ehr
+      - billing
+      - streaming-anomaly-detector
+      - mape-k-controller
+      - tetragon-kafka-forwarder
+      - diagnosis-service
+    volumes:
+      - ./deploy/ansible/remediate_pod.yml:/app/ansible/remediate_pod.yml:ro
+      - backend_data:/data
+      - database_backups:/data/database_backups
+      - medical_logs:/data/medical-logs:ro
+      - ./backend:/app/backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5050/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Frontend (optional) ──
+  # frontend:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile.frontend
+  #   environment:
+  #     NEXT_PUBLIC_API_URL: http://localhost:5050
+  #     NEXT_PUBLIC_SOCKET_URL: http://localhost:5050
+  #   ports:
+  #     - "3000:3000"
+  #   depends_on:
+  #     - backend
+
+volumes:
+  anomaly_models:
+  backend_data:
+  clickhouse_data:
+  prometheus_data:
+  grafana_data:
+  tetragon_logs:
+  database_backups:
+  medical_logs:

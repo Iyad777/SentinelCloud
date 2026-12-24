@@ -1,0 +1,6 @@
+services:
+  backend:
+    environment:
+      SENTINEL_DOCKER_REMEDIATION_ENABLED: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

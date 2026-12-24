@@ -1,0 +1,9 @@
+{
+  "pc1_api_url": "https://sentinel-cloud-backend.onrender.com",
+  "username": "admin",
+  "timeout_seconds": 10,
+  "default_namespace": "medical",
+  "safety_profile": "standard",
+  "verify_mitigation": true,
+  "max_recovery_wait_seconds": 30
+}

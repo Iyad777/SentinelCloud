@@ -1,0 +1,47 @@
+services:
+  - type: web
+    name: sentinel-cloud-backend
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: ./scripts/render-start.sh
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: SENTINEL_MODE
+        value: dev
+      - key: SENTINEL_SECRET_KEY
+        generateValue: true
+      - key: SENTINEL_ADMIN_USER
+        sync: false
+      - key: SENTINEL_ADMIN_PASSWORD
+        sync: false
+      - key: SENTINEL_CORS_ORIGINS
+        value: https://sentinel-cloud-dashboard.onrender.com
+      - key: SENTINEL_DOCKER_REMEDIATION_ENABLED
+        value: "false"
+      - key: SENTINEL_KUBERNETES_ENABLED
+        value: "false"
+      - key: SENTINEL_LIVE_STREAM_ENABLED
+        value: "false"
+      - key: SENTINEL_SQLITE_PATH
+        value: ./data/sentinel.db
+      - key: SENTINEL_BACKUP_DIR
+        value: ./data/backups
+
+  - type: web
+    name: sentinel-cloud-dashboard
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NODE_VERSION
+        value: 22.16.0
+      - key: NEXT_PUBLIC_API_URL
+        value: https://sentinel-cloud-backend.onrender.com
+      - key: NEXT_PUBLIC_SOCKET_URL
+        value: https://sentinel-cloud-backend.onrender.com

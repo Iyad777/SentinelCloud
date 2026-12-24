@@ -1,0 +1,19 @@
+{
+  "drugs": [
+    {
+      "code": "INS-REG-100",
+      "name": "Regular Insulin",
+      "max_dose_rate_ml_hr": 10.0
+    },
+    {
+      "code": "MOR-SUL-10",
+      "name": "Morphine Sulfate",
+      "max_dose_rate_ml_hr": 5.0
+    },
+    {
+      "code": "HEP-SOD-50",
+      "name": "Heparin Sodium",
+      "max_dose_rate_ml_hr": 25.0
+    }
+  ]
+}
